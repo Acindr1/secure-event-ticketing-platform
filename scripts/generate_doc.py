@@ -1,43 +1,35 @@
 #!/usr/bin/env python3
 """Generira dokumentaciju projekta (.docx) iz Algebra/Bernays predloška (hrvatski).
 
-Otvara službeni predložak (nasljeđuje margine/sekciju/stilove), briše uputni
-sadržaj i upisuje izvješće projekta. Mjesta za slike ostaju jasno označeni
-placeholderi koje student popunjava svojim screenshotovima.
+Struktura prati primjer kolege (Sažetak, Uvod, Razrada po 6 ishoda, Zaključak,
+Literatura), footer sadrži ime autora + link na GitHub repo + broj stranice,
+a mjesta za slike ostaju jasno označeni placeholderi.
 
-Uporaba:
-    python scripts/generate_doc.py <predlozak.docx> <izlaz.docx>
+Uporaba: python scripts/generate_doc.py <predlozak.docx> <izlaz.docx>
 """
 import sys
 import docx
 from docx.shared import Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
-# ---- Trivy rezultati iz stvarnog skeniranja (Faza B). ----
-TRIVY = {
-    "api":      {"base": "node:22-alpine", "crit": "0", "high": "0", "med": "0", "low": "0", "gate": "PROLAZ"},
-    "worker":   {"base": "node:22-alpine", "crit": "0", "high": "0", "med": "0", "low": "0", "gate": "PROLAZ"},
-    "frontend": {"base": "node:22-alpine", "crit": "0", "high": "0", "med": "0", "low": "0", "gate": "PROLAZ"},
-}
-CONFIG_SCAN = "informativno (CI ne pada na tome) — Trivy predlaže napredna ojačanja izvan opsega kolegija"
-SECRET_SCAN = "0 pronađenih tajni"
+AUTHOR = "Alen Čindrak"
+REPO = "github.com/Acindr1/secure-event-ticketing-platform"
 
 TEMPLATE = sys.argv[1] if len(sys.argv) > 1 else "project_template_algebra_bernays_EN_2025.docx"
 OUTPUT = sys.argv[2] if len(sys.argv) > 2 else "Secure-Event-Ticketing-Dokumentacija.docx"
 
 doc = docx.Document(TEMPLATE)
 
-# ---- Brisanje sadržaja predloška uz čuvanje svojstava sekcije (margine/veličina). ----
+# ---- Očisti tijelo predloška, zadrži sectPr (margine/veličina). ----
 body = doc.element.body
 for child in list(body):
     if child.tag == qn('w:sectPr'):
         continue
     body.remove(child)
 
-# ---- Osnovni font: Times New Roman, prored single, obostrano poravnanje. ----
 normal = doc.styles['Normal']
 normal.font.name = 'Times New Roman'
 normal.font.size = Pt(11)
@@ -106,12 +98,22 @@ def caption(text):
     return p
 
 
-def screenshot(fig_no, desc):
+_fig = {"n": 0}
+
+
+def figure(desc, howto):
+    _fig["n"] += 1
+    n = _fig["n"]
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(f"[ OVDJE UMETNI SLIKU — Slika {fig_no} ]")
+    r = p.add_run(f"[ OVDJE UMETNI SLIKU {n} ]")
     _set_run_font(r, size=11, bold=True, color=RGBColor(0xB0, 0x00, 0x00))
-    caption(f"Slika {fig_no}. {desc}")
+    hp = doc.add_paragraph()
+    hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    hr = hp.add_run(f"(kako snimiti: {howto})")
+    _set_run_font(hr, size=9, italic=True, color=RGBColor(0x80, 0x80, 0x80))
+    caption(f"Slika {n}. {desc}")
+    return n
 
 
 def _add_borders(t):
@@ -119,15 +121,17 @@ def _add_borders(t):
     borders = OxmlElement('w:tblBorders')
     for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
         el = OxmlElement(f'w:{edge}')
-        el.set(qn('w:val'), 'single')
-        el.set(qn('w:sz'), '4')
-        el.set(qn('w:space'), '0')
-        el.set(qn('w:color'), '000000')
+        el.set(qn('w:val'), 'single'); el.set(qn('w:sz'), '4')
+        el.set(qn('w:space'), '0'); el.set(qn('w:color'), '000000')
         borders.append(el)
     tblPr.append(borders)
 
 
+_tab = {"n": 0}
+
+
 def table(headers, rows, cap):
+    _tab["n"] += 1
     t = doc.add_table(rows=1, cols=len(headers))
     _add_borders(t)
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -142,7 +146,7 @@ def table(headers, rows, cap):
             cells[i].paragraphs[0].text = ""
             r = cells[i].paragraphs[0].add_run(str(val))
             _set_run_font(r, size=10)
-    caption(cap)
+    caption(f"Tablica {_tab['n']}. {cap}")
     doc.add_paragraph()
 
 
@@ -150,19 +154,55 @@ def spacer():
     doc.add_paragraph()
 
 
+# ---- Footer: ime + repo (lijevo/sredina) + broj stranice (desno), s linijom. ----
+def build_footer():
+    section = doc.sections[0]
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    # Ukloni sve postojeće paragrafe footera iz predloška (npr. stari broj stranice).
+    for extra in list(footer.paragraphs)[1:]:
+        extra._p.getparent().remove(extra._p)
+    p = footer.paragraphs[0]
+    for r in list(p.runs):
+        r._r.getparent().remove(r._r)
+    p.text = ""
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    pPr = p._p.get_or_add_pPr()
+    # gornji obrub (linija iznad footera)
+    pBdr = OxmlElement('w:pBdr')
+    top = OxmlElement('w:top')
+    top.set(qn('w:val'), 'single'); top.set(qn('w:sz'), '4')
+    top.set(qn('w:space'), '4'); top.set(qn('w:color'), '000000')
+    pBdr.append(top); pPr.append(pBdr)
+    # tab stopovi: sredina i desno
+    tabs = OxmlElement('w:tabs')
+    for val, pos in (('center', '4536'), ('right', '9072')):
+        tb = OxmlElement('w:tab'); tb.set(qn('w:val'), val); tb.set(qn('w:pos'), pos)
+        tabs.append(tb)
+    pPr.append(tabs)
+    r1 = p.add_run(AUTHOR); _set_run_font(r1, size=9)
+    p.add_run('\t')
+    r2 = p.add_run(REPO); _set_run_font(r2, size=9)
+    p.add_run('\t')
+    # PAGE polje
+    rp = p.add_run(); _set_run_font(rp, size=9)
+    fb = OxmlElement('w:fldChar'); fb.set(qn('w:fldCharType'), 'begin')
+    it = OxmlElement('w:instrText'); it.set(qn('xml:space'), 'preserve'); it.text = ' PAGE '
+    fe = OxmlElement('w:fldChar'); fe.set(qn('w:fldCharType'), 'end')
+    rp._r.append(fb); rp._r.append(it); rp._r.append(fe)
+
+
 # ============================================================================
-# NASLOV
+# NASLOVNA
 # ============================================================================
 title = doc.add_heading('', level=0)
 tr = title.add_run('Secure Event Ticketing Platform')
 _set_run_font(tr, size=26, bold=True)
-sub = doc.add_paragraph()
-sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-sr = sub.add_run('DevSecOps isporuka: kontejnerizacija, CI/CD i orkestracija na Kubernetesu')
+sub = doc.add_paragraph(); sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+sr = sub.add_run('Sigurna i ponovljiva isporuka višeslojne aplikacije primjenom DevOps/DevSecOps praksi')
 _set_run_font(sr, size=13, italic=True)
-meta = doc.add_paragraph()
-meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-mr = meta.add_run('Kolegij: Uvod u DevOps – DevSecOps · Sveučilište Algebra Bernays\nAutor: ____________________   Datum: ____________')
+meta = doc.add_paragraph(); meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
+mr = meta.add_run(f'Kolegij: Uvod u DevOps – DevSecOps · Sveučilište Algebra Bernays\nAutor: {AUTHOR}    Repozitorij: {REPO}    Datum: ____________')
 _set_run_font(mr, size=11)
 spacer()
 
@@ -171,327 +211,350 @@ spacer()
 # ============================================================================
 h1('Sažetak')
 para(
-    "Ovaj projekt isporučuje sigurnu višeslojnu aplikaciju za prodaju ulaznica kroz cijeli "
-    "DevSecOps životni ciklus. Aplikaciju čini pet servisa: web frontend, REST API, pozadinski "
-    "worker, baza PostgreSQL i Redis red/cache. Svaki servis je kontejneriziran multi-stage "
-    "gradnjom koja proizvodi minimalnu, non-root runtime sliku. Prvi dio isporuke je lokalno "
-    "razvojno okruženje pokretljivo jednom naredbom kroz Podman/Docker Compose, s hot-reloadom, "
-    "tajnama kroz varijable okruženja i trajnim volumenom baze. Drugi dio orkestrira istu "
-    "aplikaciju na Kubernetesu uz ConfigMap i Secret objekte, liveness/readiness probe, zahtjeve i "
-    "ograničenja resursa, Ingress, RBAC po načelu najmanjih ovlasti te segmentaciju mreže "
-    "NetworkPolicy objektima, uz demonstraciju rolling updatea i rollbacka bez prekida rada. "
-    "Sigurnost je pomaknuta ulijevo kroz GitHub Actions pipeline koji pokreće testove, lintanje "
-    "Containerfilea, skeniranje slika Trivyjem kao quality gate koji ruši build, skeniranje "
-    "pogrešnih konfiguracija i tajni, te tek potom objavljuje slike u registar. Rezultat je "
-    "reproducibilan, nadziran i obranjiv proces isporuke koji zadovoljava svih šest ishoda učenja."
+    "Tema ovog projekta je sigurna i ponovljiva isporuka višeslojne aplikacije za prodaju ulaznica "
+    "primjenom DevOps i DevSecOps praksi. Aplikaciju čini pet servisa — web sučelje, REST API, "
+    "pozadinski worker, PostgreSQL baza i Redis — koji zajedno obrađuju kupnju karata. Svaki je "
+    "servis pretvoren u kontejnersku sliku izrađenu multi-stage postupkom te se pokreće pod non-root "
+    "korisnikom radi manje površine napada."
+)
+para(
+    "Isporuka je podijeljena u dvije faze. Lokalno se cijeli sustav podiže jednom naredbom kroz "
+    "Podman/Docker Compose, s tajnama izdvojenima u zasebnu datoteku i trajnom pohranom baze u "
+    "volumenu. Za produkciju je ista aplikacija opisana Kubernetes manifestima koji za svaki servis "
+    "definiraju konfiguraciju, tajne, provjere zdravlja, ograničenja resursa, vanjski pristup i "
+    "mrežnu segmentaciju."
+)
+para(
+    "Sigurnosne su provjere ugrađene u automatizirani CI/CD proces (GitHub Actions) koji gradi slike, "
+    "skenira ih alatom Trivy i objavljuje tek ako nema visokih ili kritičnih ranjivosti. Uz priložen "
+    "runbook za incidente, krajnji je rezultat standardiziran, ponovljiv i otporniji način isporuke "
+    "aplikacije, neovisan o okruženju u kojem se pokreće."
 )
 
 # ============================================================================
-# UVOD (odgovara na 5 obaveznih pitanja)
+# UVOD
 # ============================================================================
 h1('Uvod')
 para(
-    "1. Koji problem rješavamo? Moderni timovi moraju brzo i sigurno isporučiti višeservisnu "
-    "aplikaciju s istim ponašanjem na razvojnom računalu i u produkciji. Zadatak je kontejnerizirati "
-    "aplikaciju Secure Event Ticketing Platform i isporučiti je kroz cjeloviti DevOps/DevSecOps "
-    "ciklus: lokalni razvoj uz kontejnere, automatizirani CI/CD proces i orkestraciju na Kubernetesu, "
-    "uz ugrađene sigurnosne kontrole."
+    "Ovaj projekt rješava praktičan zadatak: kako aplikaciju sastavljenu od više servisa dovesti od "
+    "programerova računala do produkcije tako da svugdje radi jednako i sigurno. U klasičnom razvoju "
+    "tu nastaje poznat problem — softver radi na razvojnom računalu, a na poslužitelju zakaže zbog "
+    "drukčije konfiguracije ili ovisnosti. DevOps pristup to rješava automatizacijom i "
+    "standardizacijom cijelog puta isporuke, uz sigurnost ugrađenu u svaki korak umjesto kao naknadnu "
+    "provjeru (DevSecOps)."
 )
 para(
-    "2. Kako je problem već rješavan? Industrijski standard je kontejnerizacija. U odnosu na "
-    "pokretanje servisa izravno na domaćinu ili u teškim virtualnim strojevima, kontejneri dijele "
-    "kernel domaćina i pakiraju samo aplikaciju i njezine ovisnosti, što daje brzo pokretanje, "
-    "visoku gustoću i reproducibilne slike. Ustaljeni gradbeni blokovi su OCI slike (Docker/Podman), "
-    "Compose za lokalni višekontejnerski razvoj, registri slika za distribuciju, Kubernetes za "
-    "produkcijsku orkestraciju te skeneri poput Trivyja za upravljanje ranjivostima. Projekt "
-    "primjenjuje upravo te ustaljene prakse [1][2][3][4]."
+    "Ranije se izolacija aplikacija postizala virtualnim strojevima, no oni su zahtjevni: svaki sa "
+    "sobom nosi operacijski sustav, dugo se podiže i troši puno resursa. Kontejneri postižu sličnu "
+    "izolaciju dijeljenjem jezgre domaćina pa su znatno manji, brži i prenosivi. Zato su kontejneri "
+    "(Podman), njihova orkestracija u Kubernetesu i automatizacija isporuke (CI/CD) postali uobičajen "
+    "način rada za ovakve, na servise podijeljene aplikacije."
 )
 para(
-    "3. Što sam napravio da riješim problem? Izradio sam multi-stage Containerfile datoteke za svaki "
-    "servis, Compose datoteku za lokalno okruženje, potpuni skup Kubernetes manifesta i GitHub "
-    "Actions CI/CD pipeline sa sigurnosnim provjerama. Konfiguracija i tajne su izdvojene; slike su "
-    "ojačane i skenirane; deployment je ojačan probama, ograničenjima resursa, RBAC-om i "
-    "segmentacijom mreže."
-)
-para(
-    "4. Koji su rezultati i tehnička rješenja? Cijeli stack se lokalno pokreće jednom naredbom i "
-    "prolazi funkcionalnu validaciju (health endpointi i tok kupnje). Ista aplikacija se deploya na "
-    "Kubernetes i podržava rolling update i rollback. Trivy quality gate drži HIGH/CRITICAL "
-    "ranjivosti izvan objavljenih slika. Rezultati su detaljno opisani u poglavljima 3 i 4."
-)
-para(
-    "5. Koji su sljedeći koraci? Prirodna proširenja su horizontalno automatsko skaliranje (HPA), "
-    "potpisivanje slika i SBOM (cosign/syft), centralizirana observabilnost (Prometheus/Grafana, "
-    "strukturirani logovi i tracing) te upravljanje tajnama vanjskim spremištem. O tome govori "
-    "poglavlje 5."
+    "Rješenje je izvedeno u dvije faze. U prvoj je cijela aplikacija kontejnerizirana i pokrenuta "
+    "lokalno jednom naredbom (Compose), a u drugoj prenesena u Kubernetes pomoću deklarativnih "
+    "manifesta. Sigurnost pritom nije smanjena: slike se grade minimalne i bez root ovlasti, "
+    "automatski se skeniraju tijekom isporuke, a tajne se drže izvan izvornog koda. Razrada koja "
+    "slijedi organizirana je po ishodima učenja (I1–I6)."
 )
 
 # ============================================================================
 # RAZRADA
 # ============================================================================
-h1('Razrada — što je napravljeno')
+h1('Razrada')
 
-# ---- 3.1 Arhitektura i odabir servisa (I1) ----
-h2('Arhitektura i odabir servisa')
+# ---- ISHOD 1 ----
+h2('Arhitektura aplikacije i usporedba s virtualnim strojevima (Ishod 1)')
 para(
-    "Platforma je razložena na pet servisa, svaki s jednom odgovornošću. Frontend poslužuje "
-    "korisničko sučelje i mali /config endpoint; API izlaže REST endpointe za evente, kupnju "
-    "ulaznica i provjere zdravlja/spremnosti; worker asinkrono obrađuje narudžbe iz reda i trajno ih "
-    "pohranjuje; PostgreSQL trajno čuva narudžbe; Redis pruža red narudžbi. Tok kupnje je namjerno "
-    "asinkron: API validira zahtjev i gura ga u Redis red (vraća 202 Accepted), a worker prazni red "
-    "i upisuje u PostgreSQL. Time se obrada odvaja od posluživanja zahtjeva i sustav podnosi nalete."
+    "Secure Event Ticketing Platform sastoji se od pet servisa, od kojih svaki ima jednu jasno "
+    "definiranu odgovornost. Frontend (vrata 3000) servira HTML/JS sučelje. API (vrata 8080) prima "
+    "zahtjeve za kupnju, validira ih i gura narudžbe u Redis red čekanja. Worker čita iz tog reda i "
+    "upisuje obrađene narudžbe u PostgreSQL. Takva podjela namjerno razdvaja HTTP zahtjev od obrade: "
+    "API odmah vraća potvrdu korisniku, a worker obrađuje narudžbe u pozadini. Tablica 1 prikazuje "
+    "servise i njihove uloge."
 )
 table(
-    ["Servis", "Tehnologija", "Odgovornost", "Port"],
+    ["Servis", "Tehnologija", "Uloga", "Vrata"],
     [
-        ["frontend", "Node.js / Express", "Statički web UI + /config", "3000"],
-        ["api", "Node.js / Express", "REST API: eventi, narudžbe, health", "8080"],
-        ["worker", "Node.js", "Prazni Redis red, upisuje u bazu", "—"],
+        ["frontend", "Node.js / Express", "Servira web sučelje i /config", "3000"],
+        ["api", "Node.js / Express", "REST API: eventi, kupnja, health/ready", "8080"],
+        ["worker", "Node.js", "Čita Redis red, upisuje u bazu", "—"],
         ["postgres", "PostgreSQL 16", "Trajna pohrana narudžbi", "5432"],
         ["redis", "Redis 7", "Red narudžbi / cache", "6379"],
     ],
-    "Tablica 1. Servisi, tehnologije i odgovornosti.",
+    "Odabir servisa i njihove uloge",
 )
 para(
-    "Zašto kontejneri umjesto virtualnih strojeva? Oboje izoliraju radna opterećenja, ali kontejneri "
-    "dijele kernel domaćina umjesto da virtualiziraju hardver, što ih čini znatno lakšima i bržima "
-    "za pokretanje te idealnima za mnogo malih, neovisno isporučivih servisa. Virtualni strojevi "
-    "pružaju jaču izolaciju i mogu pokretati različite kernele/operacijske sustave, po cijenu "
-    "veličine i vremena pokretanja. Za horizontalno skaliran, često redeployan mikroservisni stack "
-    "kontejneri su bolji izbor; usporedba je sažeta u Tablici 2."
+    "Tok podataka je sljedeći: korisnik šalje HTTP POST /tickets/purchase, API validira zahtjev i "
+    "gura JSON narudžbu na Redis listu ticket_orders te odmah vraća potvrdu sa statusom „queued“. "
+    "Worker blokira na BRPOP, čita narudžbu i upisuje je u PostgreSQL sa statusom „processed“; status "
+    "se može provjeriti kroz GET /tickets/orders izravno iz baze. Servisi se pronalaze po imenu — "
+    "lokalno preko zajedničke Compose mreže, a u produkciji preko DNS-a Kubernetes servisa. Aplikacija "
+    "u radu prikazana je na Slici 1."
+)
+figure("Aplikacija u radu — kupnja ulaznice u web sučelju i JSON odgovor s orderId",
+       "u pregledniku otvori http://localhost:3000, odaberi event i klikni Purchase; snimi karticu s odgovorom (Win+Shift+S)")
+para(
+    "Budući da su svi servisi stateless Node.js procesi koji ne trebaju vlastiti operacijski sustav "
+    "ni hardversku izolaciju, umjesto virtualnih strojeva koriste se kontejneri. Tablica 2 uspoređuje "
+    "ta dva pristupa."
 )
 table(
-    ["Svojstvo", "Kontejneri", "Virtualni strojevi"],
+    ["Svojstvo", "Virtualni strojevi", "Kontejneri"],
     [
-        ["Granica izolacije", "Dijeljeni kernel (namespace/cgroup)", "Cijeli gost OS na hipervizoru"],
-        ["Veličina slike", "Desetci MB", "Više GB"],
-        ["Vrijeme pokretanja", "Manje od sekunde do sekunde", "Desetci sekundi do minute"],
-        ["Gustoća na domaćinu", "Vrlo visoka", "Niža"],
-        ["Snaga izolacije", "Dobra (na razini kernela)", "Jača (na razini hardvera)"],
-        ["Najbolje ovdje", "Mnogo malih, redeployanih servisa", "Jaka višekorisnička izolacija"],
+        ["Izolacija", "Cijeli gost OS na hipervizoru", "Dijeljena jezgra domaćina (namespace/cgroup)"],
+        ["Veličina", "Više GB", "Desetci do par stotina MB"],
+        ["Pokretanje", "Desetci sekundi do minute", "Manje od sekunde do sekunde"],
+        ["Gustoća / resursi", "Niža, veća potrošnja", "Visoka, mala potrošnja"],
+        ["Prenosivost", "Ovisi o hipervizoru", "Ista OCI slika svugdje radi jednako"],
     ],
-    "Tablica 2. Kontejneri naspram virtualnih strojeva za ovo opterećenje.",
-)
-
-# ---- 3.2 Slike i ojačavanje (I2) ----
-h2('Kontejnerske slike i ojačavanje (hardening)')
-para(
-    "Svaki servis se isporučuje kao OCI slika izgrađena iz multi-stage Containerfilea. Bazni stage "
-    "kopira samo manifeste pa se sloj ovisnosti kešira dok se oni ne promijene; deps stage "
-    "reproducibilno instalira produkcijske ovisnosti naredbom npm ci iz potvrđenog package-lock.json; "
-    "zasebni dev stage dodaje nodemon za hot-reload (koristi ga samo Compose); a minimalni runtime "
-    "stage na node:22-alpine kopira samo produkcijske node_modules i izvorni kod, radi kao non-root "
-    "korisnik node (uid 1000) i deklarira HEALTHCHECK. Izbacivanje razvojnih alata iz runtime slike i "
-    "polazak od male Alpine baze smanjuje površinu napada."
-)
-code(
-    "FROM node:22-alpine AS base\n"
-    "WORKDIR /app\n"
-    "COPY package.json package-lock.json ./\n"
-    "\n"
-    "FROM base AS deps\n"
-    "RUN npm ci --omit=dev && npm cache clean --force\n"
-    "\n"
-    "FROM node:22-alpine AS runtime\n"
-    "ENV NODE_ENV=production\n"
-    "WORKDIR /app\n"
-    "COPY --chown=node:node --from=deps /app/node_modules ./node_modules\n"
-    "COPY --chown=node:node package.json ./\n"
-    "COPY --chown=node:node src ./src\n"
-    "RUN rm -rf /usr/local/lib/node_modules/npm   # uklanja npm iz runtimea\n"
-    "USER node\n"
-    "EXPOSE 8080\n"
-    'CMD ["node", "src/server.js"]'
-)
-para("Prakse sigurnosti primijenjene pri izradi slika:")
-bullets([
-    "Multi-stage gradnja drži razvojne alate izvan runtime slike.",
-    "Minimalna node:22-alpine baza; samo produkcijske ovisnosti (npm ci --omit=dev).",
-    "Uklonjeni npm/npx iz runtime slike (uklanja HIGH CVE iz priloženog npm-a).",
-    "Non-root runtime korisnik (node, uid 1000); datoteke kopirane s --chown.",
-    "Reproducibilne gradnje iz potvrđenog package-lock.json.",
-    ".dockerignore izbacuje .env, .git i lokalni node_modules iz konteksta gradnje.",
-])
-
-# ---- 3.3 Lokalno okruženje / Compose (1. dio) ----
-h2('1. dio — Lokalno razvojno okruženje (Podman/Docker Compose)')
-para(
-    "Prva isporuka je standardizirano lokalno okruženje definirano u compose.yaml. Cijeli stack se "
-    "pokreće jednom naredbom. Podaci PostgreSQL-a perzistiraju u imenovanom volumenu, a shema se "
-    "automatski kreira pri prvom pokretanju iz infra/postgres/init.sql. Aplikacijski servisi koriste "
-    "dev stage slike s nodemonom i read-only bind mountom svog izvornog direktorija, što omogućuje "
-    "hot-reload. Ovisnosti su uređene uvjetima health-checkova pa API i worker kreću tek kad su "
-    "PostgreSQL i Redis zdravi. Sva konfiguracija i lokalne tajne dolaze iz .env datoteke izvedene iz "
-    "potvrđenog .env.example; stvarni .env je izuzet iz gita."
-)
-code(
-    "cp .env.example .env\n"
-    "podman compose up --build -d        # ili: docker compose up --build -d\n"
-    "podman compose logs -f\n"
-    "podman compose down                 # dodaj -v za brisanje volumena podataka"
-)
-para("Funkcionalna validacija pokrenutog stacka:")
-code(
-    'curl http://localhost:8080/healthz       # {"status":"ok","service":"api"}\n'
-    'curl http://localhost:8080/readyz        # {"status":"ready"}\n'
-    'curl -X POST http://localhost:8080/tickets/purchase \\\n'
-    '  -H "Content-Type: application/json" \\\n'
-    '  -d \'{"eventId":"evt-1001","customerEmail":"student@example.com","quantity":2}\'\n'
-    'curl http://localhost:8080/tickets/orders   # narudžba prisutna, status "processed"'
-)
-spacer()
-screenshot(1, "Stack pokrenut kroz Compose (podman compose ps / podman ps) — svih pet servisa radi i zdravi su.")
-spacer()
-screenshot(2, "Web sučelje na http://localhost:3000 — kupnja ulaznice i JSON odgovor s generiranim orderId.")
-spacer()
-screenshot(3, "API endpointi u pregledniku: /healthz i /tickets/orders s obrađenom narudžbom (status processed).")
-
-# ---- 3.4 Produkcija / Kubernetes (2. dio, I6) ----
-h2('2. dio — Produkcijski deployment (Kubernetes)')
-para(
-    "Druga isporuka orkestrira istu aplikaciju na Kubernetesu. Manifesti u mapi k8s/ su numerirani i "
-    "primjenjuju se jednom naredbom (kubectl apply -f k8s/). Dizajn zadovoljava produkcijske zahtjeve "
-    "kako slijedi:"
-)
-bullets([
-    "Konfiguracija i tajne: ConfigMap drži ne-osjetljive postavke, a Secret lozinku baze. Nijedna lozinka nije hardkodirana u kodu; kontejneri čitaju vrijednosti iz okruženja.",
-    "Probe: API i frontend koriste HTTP liveness (/healthz) i readiness (/readyz) probe; PostgreSQL i Redis koriste exec probe (pg_isready, redis-cli ping); worker koristi exec probu nad procesom.",
-    "Resursi: svaki kontejner deklarira zahtjeve i ograničenja CPU-a/memorije za predvidljivo raspoređivanje.",
-    "Vanjski pristup: Ingress usmjerava '/' na frontend i '/api' na API (koji uklanja prefiks).",
-    "Najmanje ovlasti: radna opterećenja rade pod namjenskim ServiceAccountom s isključenim automatskim umetanjem tokena; zasebna read-only Role/RoleBinding daje pristup za troubleshooting.",
-    "Segmentacija mreže: default-deny ingress NetworkPolicy uz eksplicitna allow pravila osiguravaju da PostgreSQL i Redis primaju promet samo od API-ja i workera.",
-    "Non-root kontejneri: svi servisi rade kao non-root korisnik (aplikacijske slike kroz USER node / uid 1000, PostgreSQL i Redis kao uid 999).",
-])
-para(
-    "Isporuka bez prekida rada je ugrađena. API, worker i frontend koriste RollingUpdate strategiju s "
-    "maxUnavailable: 0 pa neispravna nova verzija nikad ne oduzima kapacitet pokrenutoj. Update i "
-    "rollback su rutinske operacije:"
-)
-code(
-    "kubectl apply -f k8s/\n"
-    "kubectl -n ticketing rollout status deploy/api\n"
-    "\n"
-    "# Rolling update na novu sliku, zatim rollback po potrebi\n"
-    "kubectl -n ticketing set image deploy/api api=ticketing-api:v2\n"
-    "kubectl -n ticketing rollout status deploy/api\n"
-    "kubectl -n ticketing rollout undo deploy/api"
-)
-spacer()
-screenshot(4, "kubectl -n ticketing get pods — postgres, redis, api (2), worker i frontend (2) u stanju Running/Ready.")
-spacer()
-screenshot(5, "Rolling update u tijeku i povijest (kubectl rollout status / history) — demonstracija updatea bez prekida i rollbacka.")
-spacer()
-screenshot(6, "Aplikacija dostupna kroz Ingress (kubectl get ingress / pristup na http://ticketing.local).")
-
-# ---- 3.5 CI/CD i DevSecOps (I3, I4) ----
-h2('CI/CD pipeline i DevSecOps kontrole')
-para(
-    "Isporuka je automatizirana GitHub Actions workflowom koji pomiče sigurnost ulijevo. Pri svakom "
-    "pushu i pull requestu izvodi, redom: jedinične/sintaktičke testove i npm audit ovisnosti za "
-    "svaki servis; gradnju svake runtime slike pa Trivy "
-    "skeniranje ranjivosti koje ruši build na HIGH ili CRITICAL nalazima koji imaju popravak "
-    "(quality gate); Trivy skeniranje konfiguracije Kubernetes manifesta i Containerfilea; te Trivy "
-    "skeniranje tajni u repozitoriju. Tek nakon prolaska tih provjera, i samo na pushu u main ili "
-    "tagovima, slike se objavljuju u GitHub Container Registry. Trivy rezultati se i učitavaju kao "
-    "SARIF u GitHub Security karticu radi praćenja."
+    "Usporedba virtualnih strojeva i kontejnera",
 )
 para(
-    "Politika označavanja i objave slika: slike se označavaju nepromjenjivim commit SHA-om i "
-    "pomičnim latest tagom; tagirana izdanja (v*) proizvode verzionirane slike. Objava se događa "
-    "samo iz main grane / tagova nakon prolaska sigurnosnog gatea — nikad iz pull requesta. Tajne se "
-    "nikad ne commitaju: prijava u registar koristi GITHUB_TOKEN workflowa, a aplikacijske tajne se "
-    "u Kubernetesu daju kroz Secret objekte."
-)
-spacer()
-screenshot(7, "GitHub Actions izvođenje — poslovi test, build-scan-push i iac/secret-scan uspješno prolaze.")
-
-# ---- 3.6 Rezultati skeniranja slika (I2) ----
-h2('Rezultati skeniranja slika')
-para(
-    "Tri runtime slike skenirane su Trivyjem (OS paketi i aplikacijske biblioteke, popravljivi "
-    "HIGH/CRITICAL). Početno skeniranje otkrilo je dva nalaza koja su sanirana i ponovno skenirana na "
-    "nulu: HIGH ReDoS u priloženom npm-u (uklonjen npm iz runtime slike) i MEDIUM u biblioteci uuid "
-    "(nadograđena na 11.1.1). Završno stanje prikazuje Tablica 3; isto skeniranje radi i CI quality gate."
+    "Najvrjednija prednost u praksi je identičnost okruženja: ista OCI slika koja se lokalno pokreće "
+    "Podmanom ide i na Kubernetes, što virtualni stroj ne jamči jer ovisi o konfiguraciji hipervizora. "
+    "Kao container engine odabran je Podman jer radi bez pozadinskog procesa i bez root ovlasti, čime "
+    "se smanjuje površina napada. To odgovara ciljevima sigurnosti i ograničenim resursima razvojnog "
+    "računala. Tehnološki stack aplikacije prikazuje Tablica 3."
 )
 table(
-    ["Slika", "Baza", "CRITICAL", "HIGH", "MEDIUM", "LOW", "Gate"],
+    ["Sloj", "Tehnologija"],
     [
-        ["ticketing-api", TRIVY["api"]["base"], TRIVY["api"]["crit"], TRIVY["api"]["high"], TRIVY["api"]["med"], TRIVY["api"]["low"], TRIVY["api"]["gate"]],
-        ["ticketing-worker", TRIVY["worker"]["base"], TRIVY["worker"]["crit"], TRIVY["worker"]["high"], TRIVY["worker"]["med"], TRIVY["worker"]["low"], TRIVY["worker"]["gate"]],
-        ["ticketing-frontend", TRIVY["frontend"]["base"], TRIVY["frontend"]["crit"], TRIVY["frontend"]["high"], TRIVY["frontend"]["med"], TRIVY["frontend"]["low"], TRIVY["frontend"]["gate"]],
+        ["Aplikacija", "Node.js 22, Express"],
+        ["Pristup podacima", "pg (PostgreSQL klijent), redis"],
+        ["Baza / red", "PostgreSQL 16, Redis 7"],
+        ["Kontejnerizacija", "Podman / Docker, multi-stage Containerfile"],
+        ["Lokalno okruženje", "Podman/Docker Compose"],
+        ["Orkestracija", "Kubernetes (minikube)"],
+        ["CI/CD i sigurnost", "GitHub Actions, Trivy"],
     ],
-    "Tablica 3. Sažetak Trivy skeniranja slika (popravljivi nalazi, nakon remediacije).",
-)
-para(f"Skeniranje konfiguracije (trivy config): {CONFIG_SCAN}. Skeniranje tajni (trivy fs --scanners secret): {SECRET_SCAN}.")
-spacer()
-screenshot(8, "Trivy izlaz za aplikacijske slike te skeniranje konfiguracije i tajni (0 HIGH/CRITICAL, 0 tajni).")
-
-# ---- 3.7 Rješavanje problema / runbook (I5) ----
-h2('Rješavanje problema i incidentni runbook')
-para(
-    "Sažeti runbook dokumentira najvjerojatnije incidente isporuke i sustavnu metodu "
-    "Promatraj → Dijagnosticiraj → Popravi → Validiraj. Pokriveni scenariji uključuju pad baze, loš "
-    "image tag ili neuspjeli rollout, neispravan ili nedostajući Secret, nedostupan Ingress te "
-    "narudžbe koje su u redu ali nikad obrađene. Primjerice, kod lošeg image taga rollout nikad ne "
-    "postane Ready (maxUnavailable: 0 drži staru verziju u radu), a popravak je trenutni "
-    "'kubectl rollout undo'. Budući da se narudžbe spremaju u Redis red, prolazni pad baze ne uzrokuje "
-    "gubitak podataka: worker isprazni zaostatak čim PostgreSQL ponovno postane zdrav. Svaki scenarij "
-    "navodi točne dijagnostičke naredbe i korak validacije."
+    "Tehnološki stack aplikacije",
 )
 
-# ============================================================================
-# REZULTATI
-# ============================================================================
-h1('Rezultati i tehnička rješenja')
+# ---- ISHOD 2 ----
+h2('Sigurno upravljanje kontejnerskim slikama (Ishod 2)')
 para(
-    "Izrađeni su i validirani svi traženi artefakti: izvorni kod svih servisa, multi-stage "
-    "Containerfile datoteke, Compose datoteka za lokalni razvoj, Kubernetes manifesti, CI/CD "
-    "pipeline, izvješće o skeniranju slika i runbook za troubleshooting. Lokalni stack se pokreće "
-    "jednom naredbom i prolazi funkcionalnu validaciju (health endpointi i cjeloviti tok kupnje). "
-    "Kubernetes deployment podiže sve servise s probama i ograničenjima resursa te podržava rolling "
-    "update i rollback bez prekida rada. Trivy quality gate sprječava dolazak HIGH/CRITICAL "
-    "ranjivosti u objavljene slike (završno: 0 nalaza). Tablica 4 mapira isporuke na šest ishoda učenja."
+    "Tri vlastite slike (frontend, API i worker) grade se po istim sigurnosnim načelima. Svaka koristi "
+    "multi-stage build: u prvoj se fazi dohvaćaju samo produkcijske ovisnosti (npm ci iz fiksiranog "
+    "package-lock.json), a u drugu, minimalnu fazu kopira se isključivo gotov kod i moduli bez build "
+    "alata. Bazna slika je fiksirana (node:22-alpine), a .dockerignore izuzima .env, .git i "
+    "node_modules iz konteksta gradnje. Containerfile API servisa prikazan je na Slici 2."
+)
+figure("Containerfile API servisa (multi-stage, non-root)",
+       "otvori datoteku api/Containerfile u editoru (ili `cat api/Containerfile` u WSL-u) i snimi sadržaj")
+para(
+    "Slika se pokreće kao ugrađeni neprivilegirani korisnik node (UID 1000) umjesto roota, čime se "
+    "ograničava šteta u slučaju proboja; datoteke se kopiraju s --chown=node:node, a NODE_ENV=production "
+    "isključuje razvojne ovisnosti. Dodatno je iz runtime sloja uklonjen npm jer nije potreban za "
+    "pokretanje aplikacije. Minimalnu veličinu slike i pokretanje kao neprivilegirani korisnik "
+    "potvrđuje Slika 3."
+)
+figure("Minimalna slika i non-root korisnik",
+       "u WSL-u: `podman images | grep ticketing` (veličina) i `podman run --rm ticketing-api:local id` (uid=1000 node); snimi terminal")
+para(
+    "Skeniranje ranjivosti i evidencija: slike i konfiguracija provjeravaju se alatom Trivy na tri "
+    "razine — konfiguracija Containerfilea, ranjivosti slike i procurene tajne u kodu. Rezultati su "
+    "sažeti u Tablici 4, a potpuno se izvješće čuva u repozitoriju (docs/security/image-scan-report.md) [4]. "
+    "Skeniranje slike bez visokih i kritičnih ranjivosti prikazuje Slika 4."
 )
 table(
-    ["Ishod", "Demonstrirano kroz"],
+    ["Slika", "Bazna slika", "CRITICAL", "HIGH", "Gate"],
     [
-        ["I1 — Kontejneri naspram alternativa", "Razlaganje na servise (Tablica 1) i analiza kontejneri/VM (Tablica 2)."],
-        ["I2 — Sigurno upravljanje slikama", "Multi-stage non-root slike, Trivy skeniranje + gate, SHA politika označavanja."],
-        ["I3 — Ubrzana isporuka", "GitHub Actions CI, objava u registar, jedna naredba za Compose i kubectl apply -f."],
-        ["I4 — DevSecOps metodologija", "Sigurnosni gateovi u CI-ju (Trivy image/config/secret), bez hardkodiranih tajni."],
-        ["I5 — Rješavanje problema isporuke", "Incidentni runbook s dijagnostikom, popravcima i validacijom."],
-        ["I6 — Orkestracija u složenom scenariju", "K8s manifesti, probe/resursi, Ingress, RBAC, NetworkPolicy, rolling update/rollback."],
+        ["ticketing-api", "node:22-alpine", "0", "0", "PROLAZ"],
+        ["ticketing-worker", "node:22-alpine", "0", "0", "PROLAZ"],
+        ["ticketing-frontend", "node:22-alpine", "0", "0", "PROLAZ"],
     ],
-    "Tablica 4. Mapiranje isporuka na ishode učenja.",
+    "Rezultati sigurnosnog skeniranja (Trivy, nakon remediacije)",
+)
+figure("Trivy skeniranje slike — 0 HIGH/CRITICAL ranjivosti",
+       "u WSL-u: `trivy image --severity HIGH,CRITICAL ticketing-api:local` (ili otvori docs/security/trivy-api.txt); snimi terminal")
+para(
+    "U prvom je prolazu skeniranje otkrilo dva nalaza: HIGH ranjivost (ReDoS) u alatu npm priloženom "
+    "uz baznu sliku te MEDIUM ranjivost u biblioteci uuid. Oba su otklonjena — npm je uklonjen iz "
+    "runtime sloja, a uuid nadograđen na verziju 11.1.1 — nakon čega skeniranje prijavljuje nula "
+    "visokih i kritičnih ranjivosti. Iste se naredbe izvode i u CI/CD pipelineu kao quality gate prije "
+    "objave slike. Slike se označavaju nepromjenjivim git SHA tagom i pomičnim latest tagom; latest se "
+    "u produkciji ne koristi, a objava u registar slijedi tek nakon uspješnog skeniranja."
 )
 
-# ============================================================================
-# SLJEDEĆI KORACI
-# ============================================================================
-h1('Sljedeći koraci')
-bullets([
-    "Dodati horizontalno automatsko skaliranje (HPA) za API i worker prema CPU-u / dubini reda.",
-    "Potpisivati slike i generirati SBOM (cosign + syft) te provjeravati potpise pri admissionu.",
-    "Centralizirati observabilnost: Prometheus/Grafana metrike, strukturirani logovi i tracing.",
-    "Upravljati tajnama vanjskim spremištem (Sealed Secrets / External Secrets Operator / Vault).",
-    "Promovirati kroz okruženja (staging → produkcija) uz progresivnu isporuku (canary/blue-green).",
-])
+# ---- ISHOD 3 ----
+h2('Ubrzana isporuka aplikacije (Ishod 3)')
+para(
+    "Isporuka je automatizirana kroz CI/CD pipeline u GitHub Actionsima koji se pokreće na svaki push "
+    "u granu main, na verzijske tagove i na pull requestove. Za svaki servis (api, frontend, worker) "
+    "pipeline prolazi iste korake: instalacija ovisnosti i provjera koda, sigurnosno skeniranje, "
+    "izgradnja slike te objava u registar [6]. Prije toga, lokalno razvojno okruženje omogućuje "
+    "pokretanje cijelog stacka jednom naredbom (Slika 5)."
+)
+figure("Lokalni stack pokrenut kroz Compose (svih pet servisa, health-checkovi)",
+       "u WSL-u: `cd .../secure-event-ticketing && podman ps`; snimi terminal sa svih 5 kontejnera (healthy)")
+para(
+    "Standardiziran i ponovljiv deployment: ista OCI slika koja prođe pipeline koristi se "
+    "nepromijenjena u svim okruženjima — lokalno kroz Compose, a u produkciji kroz Kubernetes "
+    "manifeste (kubectl apply -f k8s/). Bazne su slike fiksirane, build je determinističan kroz "
+    "multi-stage Containerfile i fiksirani package-lock.json, a Trivy zaustavlja objavu u slučaju "
+    "visokih/kritičnih ranjivosti — neispravna slika nikad ne dospije u registar. Uspješan prolaz "
+    "pipelinea prikazan je na Slici 6, a objavljene slike u registru na Slici 7."
+)
+figure("Uspješan CI/CD pipeline (test, build, Trivy skeniranje i objava)",
+       "na GitHubu otvori karticu Actions → zadnje (zeleno) izvođenje; snimi popis poslova")
+figure("Objavljene slike u GitHub Container Registryju (GHCR)",
+       "na GitHubu: profil → Packages → ticketing-api/worker/frontend; snimi popis paketa")
+table(
+    ["Faza", "Radnja", "Rezultat"],
+    [
+        ["Test", "npm ci, provjera koda, npm audit (prod)", "Ispravan i provjeren kod"],
+        ["Build", "Multi-stage izgradnja runtime slike", "Minimalna OCI slika"],
+        ["Skeniranje (gate)", "Trivy: ranjivosti slike (HIGH/CRITICAL)", "Objava samo ako je čisto"],
+        ["Objava", "Push u GHCR (SHA + latest)", "Sljedive, nepromjenjive slike"],
+        ["IaC/tajne", "Trivy config + secret scan", "Provjera manifesta i tajni"],
+    ],
+    "Faze CI/CD pipelinea i rezultati",
+)
+
+# ---- ISHOD 4 ----
+h2('Primjena DevSecOps metodologije (Ishod 4)')
+para(
+    "DevSecOps znači da su sigurnosne provjere ugrađene u sam proces isporuke, a ne provedene "
+    "naknadno. Najvažnija je kontrola quality gate: ako bilo koja provjera nađe ozbiljan problem, "
+    "pipeline pada i slika se ne objavljuje. U pipeline su ugrađene tri razine skeniranja alatom "
+    "Trivy — provjera konfiguracije Containerfilea i manifesta, skeniranje izvornog koda na procurene "
+    "tajne te skeniranje ranjivosti izgrađene slike. Sve se izvode automatski na svaki push i pull "
+    "request, prije objave slike."
+)
+para(
+    "Tajne i konfiguracija bez hardcodinga: lozinke i tajne nikada nisu u kodu ni u slikama. Lokalno "
+    "dolaze iz .env datoteke koja je u .gitignore, u CI-ju se koristi ugrađeni GITHUB_TOKEN umjesto "
+    "osobnih ključeva, a u produkciji Kubernetes Secret objekti. Da prava .env datoteka nije završila "
+    "na GitHubu vidljivo je na Slici 8."
+)
+figure("Tajne nisu u repozitoriju (u gitu samo .env.example, .env je ignoriran)",
+       "na GitHubu pokaži da postoji .env.example ali ne .env, te .gitignore koji sadrži .env; snimi")
+para(
+    "Obrazloženje alata i praksi: kao DevSecOps alat odabran je Trivy jer je otvorenog koda, brz i "
+    "jednim alatom pokriva tri vrste provjera (konfiguracija, tajne, ranjivosti). GitHub Actions "
+    "koristi se kao CI/CD platforma jer je izravno integriran s repozitorijem. Primijenjena su i "
+    "načela najmanjih ovlasti (namjenski ServiceAccount) te nepromjenjivih oznaka slika. Svaki je "
+    "nalaz skeniranja zabilježen i otklonjen te ponovno provjeren; nalaze i korektivne mjere sažima "
+    "Tablica 6."
+)
+table(
+    ["Nalaz", "Težina", "Korektivna mjera", "Status"],
+    [
+        ["picomatch ReDoS (uz npm u baznoj slici)", "HIGH", "Uklonjen npm iz runtime sloja", "Riješeno (0)"],
+        ["uuid 10.0.0 (CVE-2026-41907)", "MEDIUM", "Nadogradnja na uuid 11.1.1", "Riješeno (0)"],
+    ],
+    "Nalazi sigurnosnih provjera i korektivne mjere",
+)
+
+# ---- ISHOD 5 ----
+h2('Rješavanje problema isporuke (Ishod 5)')
+para(
+    "Pri isporuci se redovito javljaju problemi koje treba brzo dijagnosticirati i otkloniti. "
+    "Primijenjen je sustavan troubleshooting postupak: provjera zdravlja (/healthz, /readyz), provjera "
+    "stanja servisa (kubectl get pods, podman ps), pregled logova, lokalizacija uzroka, korektivna "
+    "mjera te validacija. Postupak i scenariji dokumentirani su u runbooku (docs/runbook.md u "
+    "repozitoriju), prikazanom na Slici 9."
+)
+figure("Runbook za incidente (docs/runbook.md) na GitHubu",
+       "na GitHubu otvori docs/runbook.md; snimi prikaz s incidentnim scenarijima")
+para(
+    "Aplikacija je projektirana otpornom na prolazne kvarove. Endpoint /readyz aktivno provjerava "
+    "bazu i Redis te pri njihovom kvaru vraća 503 not-ready, čime ga Kubernetes prestaje slati promet "
+    "dok se servis ne oporavi. Budući da se narudžbe spremaju u Redis red, prolazni pad baze ne "
+    "uzrokuje gubitak podataka — worker isprazni zaostatak čim PostgreSQL ponovno postane zdrav. Uz "
+    "to, rolling update s parametrom maxUnavailable=0 sprječava da neispravno novo izdanje obori "
+    "uslugu (vidi Ishod 6). Glavni incidentni scenariji sažeti su u Tablici 7 i u runbooku slijede "
+    "jedinstven obrazac: simptom, dijagnostika, vjerojatni uzrok, korektivna mjera i validacija."
+)
+table(
+    ["Incident", "Dijagnostika", "Korektivna mjera"],
+    [
+        ["Pad baze podataka", "kubectl logs, /readyz 503", "Oporavak baze; narudžbe čekaju u redu, bez gubitka"],
+        ["Loš image tag", "kubectl describe (ImagePull/CrashLoop)", "kubectl rollout undo (povratak na prethodnu)"],
+        ["Neispravan Secret", "logovi: auth failed", "Ispravak Secreta + rollout restart"],
+        ["Ingress nedostupan", "kubectl get ingress, /etc/hosts", "Provjera ingress kontrolera i NetworkPolicy"],
+        ["Narudžbe se ne obrađuju", "logovi workera, redis LLEN", "Restart/popravak workera"],
+    ],
+    "Incidentni scenariji isporuke i njihovo rješavanje",
+)
+
+# ---- ISHOD 6 ----
+h2('Orkestracija u Kubernetes okruženju (Ishod 6)')
+para(
+    "Druga faza projekta isporučuje istu aplikaciju u orkestrirano Kubernetes okruženje. Svi su "
+    "servisi opisani deklarativnim manifestima (mapa k8s/) i postavljaju se jednom naredbom "
+    "(kubectl apply -f k8s/). Aplikacija je deployana na lokalni klaster (minikube) gdje su svi podovi "
+    "u stanju Running/Ready (Slika 10) [3]."
+)
+figure("Svi servisi deployani na Kubernetes (podovi Running/Ready)",
+       "u WSL-u: `kubectl -n ticketing get pods`; snimi terminal (postgres, redis, api×2, worker, frontend×2)")
+para(
+    "Za servise su definirane provjere živosti (liveness) i spremnosti (readiness) — API i frontend "
+    "preko HTTP točaka /healthz i /readyz, baza i Redis preko exec provjera — pa Kubernetes sam "
+    "ponovno pokreće nezdrave podove i šalje promet samo spremnima. Svaki kontejner ima i resource "
+    "requests te limite CPU-a i memorije, čime se sprječava da jedan servis iscrpi klaster (Slika 11)."
+)
+figure("Liveness/readiness probe i resource zahtjevi/limiti",
+       "u WSL-u: `kubectl -n ticketing describe deploy api | grep -A3 -E 'Liveness|Readiness|Limits|Requests'`; snimi")
+para(
+    "Vanjski pristup omogućen je kroz Ingress (nginx): putanja / vodi na frontend, a /api na API "
+    "servis. Time je prema van izložen samo jedan kontrolirani ulaz, dok baza i Redis ostaju dostupni "
+    "isključivo unutar klastera (Slika 12)."
+)
+figure("Vanjski pristup kroz Ingress",
+       "u WSL-u: `kubectl -n ticketing get ingress` i `curl -H \"Host: ticketing.local\" http://$(minikube ip):<nodeport>/api/healthz`; snimi")
+para(
+    "Sigurnosni minimum produkcije: lozinka baze čuva se u Kubernetes Secret objektu (nije u kodu), "
+    "podovi koriste namjenski ServiceAccount s minimalnim ovlastima i bez montiranja API tokena "
+    "(least-privilege), a NetworkPolicy pravila segmentiraju promet tako da bazi i Redisu smiju "
+    "pristupiti samo API i worker (Slika 13)."
+)
+figure("Secret, ServiceAccount i NetworkPolicy segmentacija",
+       "u WSL-u: `kubectl -n ticketing get secret,serviceaccount,networkpolicy`; snimi terminal")
+para(
+    "Ažuriranje je bez prekida rada (rolling update): Kubernetes zamjenjuje podove postupno uz "
+    "maxUnavailable=0. U slučaju lošeg izdanja stari podovi nastavljaju posluživati promet, a izdanje "
+    "se jednom naredbom vraća na prethodno (rollback). Slika 14 prikazuje rolling update i rollback, a "
+    "Tablica 8 povezuje Kubernetes objekte s pojedinim zahtjevima produkcijskog okruženja."
+)
+figure("Rolling update i rollback (kubectl rollout status / history / undo)",
+       "u WSL-u: `kubectl -n ticketing set image deploy/api api=ticketing-api:v2`, `kubectl -n ticketing rollout status deploy/api`, `kubectl -n ticketing rollout history deploy/api`, `kubectl -n ticketing rollout undo deploy/api`; snimi")
+table(
+    ["Zahtjev produkcije", "Kubernetes objekt / mehanizam"],
+    [
+        ["Konfiguracija i tajne", "ConfigMap + Secret (bez hardcodinga)"],
+        ["Provjere zdravlja", "liveness/readiness probe (HTTP i exec)"],
+        ["Ograničenja resursa", "resources.requests i resources.limits"],
+        ["Vanjski pristup", "Ingress (/ → frontend, /api → API)"],
+        ["Najmanje ovlasti", "ServiceAccount + RBAC, bez automount tokena"],
+        ["Segmentacija mreže", "NetworkPolicy (default-deny + allow)"],
+        ["Isporuka bez prekida", "RollingUpdate (maxUnavailable=0) + rollback"],
+    ],
+    "Kubernetes objekti po zahtjevima produkcije",
+)
+para(
+    "Time je aplikacija u produkciji orkestrirana uz provjere zdravlja, ograničenja resursa, "
+    "kontrolirani vanjski pristup, upravljanje tajnama, segmentaciju mreže te siguran postupak "
+    "ažuriranja i povrata na prethodnu verziju."
+)
 
 # ============================================================================
 # ZAKLJUČAK
 # ============================================================================
 h1('Zaključak')
 para(
-    "Ovaj projekt provodi aplikaciju od pet servisa kroz cijeli DevSecOps životni ciklus. Svaki "
-    "servis je kontejneriziran ojačanom, multi-stage, non-root slikom. Jedna Compose naredba daje "
-    "reproducibilno lokalno okruženje s hot-reloadom, izdvojenim tajnama i trajnom bazom, dok "
-    "potpuni skup Kubernetes manifesta orkestrira isti stack u produkciji uz ConfigMap i Secret "
-    "objekte, liveness/readiness probe, ograničenja resursa, Ingress, RBAC po načelu najmanjih "
-    "ovlasti i segmentaciju NetworkPolicy objektima, uz demonstrirani rolling update i rollback. "
-    "Sigurnost je ugrađena u automatizirani GitHub Actions pipeline čiji Trivy gate blokira ranjive "
-    "slike prije objave. Rezultat je reproducibilan, nadziran i obranjiv proces isporuke koji "
-    "ispunjava sve postavljene zahtjeve i ishode učenja te se može proširiti automatskim skaliranjem, "
-    "potpisivanjem slika i bogatijom observabilnošću."
+    "U projektu je izrađena i isporučena sigurna višeslojna aplikacija kroz cijeli DevOps/DevSecOps "
+    "ciklus. Opisano je pet servisa i njihove uloge, tok podataka i međuservisna komunikacija te je "
+    "obrazložen odabir kontejnerskog pristupa u odnosu na virtualne strojeve. Izrađene su sigurne "
+    "kontejnerske slike — multi-stage, minimalne i bez root ovlasti — uz skeniranje alatom Trivy i "
+    "definiranu politiku tagiranja i objave. Isporuka je automatizirana CI/CD pipelineom koji gradi, "
+    "skenira i objavljuje slike samo kad nema visokih i kritičnih ranjivosti, čime su sigurnosne "
+    "kontrole ugrađene u sam proces (DevSecOps). Aplikacija je zatim orkestrirana na Kubernetesu uz "
+    "provjere zdravlja, ograničenja resursa, kontrolirani vanjski pristup kroz Ingress, upravljanje "
+    "tajnama, RBAC i mrežnu segmentaciju te demonstrirano ažuriranje bez prekida rada i povrat na "
+    "prethodnu verziju. Krajnji je rezultat standardiziran, ponovljiv i sigurniji način isporuke "
+    "aplikacije, neovisan o okruženju u kojem se pokreće."
 )
 
 # ============================================================================
@@ -499,18 +562,18 @@ para(
 # ============================================================================
 h1('Literatura')
 refs = [
-    "[1]  Kubernetes Documentation. Overview, Dostupno na: https://kubernetes.io/docs/concepts/overview/ Pristupljeno: 2026-06-02",
-    "[2]  Kubernetes Documentation. Secrets, Dostupno na: https://kubernetes.io/docs/concepts/configuration/secret/ Pristupljeno: 2026-06-02",
-    "[3]  Kubernetes Documentation. Network Policies, Dostupno na: https://kubernetes.io/docs/concepts/services-networking/network-policies/ Pristupljeno: 2026-06-02",
-    "[4]  Aqua Security. Trivy Documentation, Dostupno na: https://trivy.dev/latest/ Pristupljeno: 2026-06-02",
-    "[5]  GitHub. GitHub Actions Documentation, Dostupno na: https://docs.github.com/en/actions Pristupljeno: 2026-06-02",
-    "[6]  Podman. Podman Documentation, Dostupno na: https://docs.podman.io/ Pristupljeno: 2026-06-02",
+    "[1]  Sveučilište Algebra Bernays. Uvod u DevOps – DevSecOps (predavanja: kontejneri, slike, Kubernetes, probe, mreža).",
+    "[2]  Podman Documentation. Dostupno na: https://docs.podman.io/",
+    "[3]  Kubernetes Documentation. Dostupno na: https://kubernetes.io/docs",
+    "[4]  Trivy Documentation (Aqua Security). Dostupno na: https://trivy.dev/",
+    "[5]  Open Container Initiative (OCI). Dostupno na: https://opencontainers.org/",
+    "[6]  GitHub Actions Documentation. Dostupno na: https://docs.github.com/en/actions",
+    "[7]  Sveučilište Algebra Bernays. Projekt — Secure Event Ticketing Platform (projektni zadatak).",
 ]
 for r in refs:
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    run = p.add_run(r)
-    _set_run_font(run, size=11)
+    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    run = p.add_run(r); _set_run_font(run, size=11)
 
+build_footer()
 doc.save(OUTPUT)
-print("Spremljeno:", OUTPUT)
+print("Spremljeno:", OUTPUT, "| slika:", _fig["n"], "| tablica:", _tab["n"])

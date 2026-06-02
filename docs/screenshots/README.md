@@ -1,24 +1,34 @@
-# Screenshotovi za dokumentaciju
+# Vodič za slike u dokumentaciji
 
-Dokument `Secure-Event-Ticketing-Dokumentacija.docx` ima 8 označenih mjesta
-(`[ OVDJE UMETNI SLIKU — Slika N ]`). Snimi sljedeće prizore i ubaci ih na
-odgovarajuće mjesto u Wordu. Spremi i kopije ovdje (npr. `slika-1.png`).
+Dokument `Dokumentacija.docx` ima **14 označenih mjesta** (`[ OVDJE UMETNI SLIKU N ]`)
+i ispod svakog piše kako ga snimiti. Ovdje je sve na jednom mjestu. Spremi slike i
+ovdje (npr. `slika-1.png`) te ih u Wordu ubaci na odgovarajuće mjesto
+(`Insert → Pictures`), pa obriši crveni placeholder i sivi redak s uputom.
 
-> Sve naredbe pokreni u WSL Ubuntu terminalu kao root: `wsl -d Ubuntu -u root`
+> Terminalske naredbe pokreni u WSL-u: otvori **Ubuntu** i utipkaj `wsl -u root` nije
+> potrebno — samo otvori Ubuntu terminal. Projekt je u
+> `/mnt/c/Users/Alen/Desktop/DevOPS/secure-event-ticketing`. Za K8s prvo:
+> `export KUBECONFIG=/root/.kube/config` (kao root: `wsl -d Ubuntu -u root`).
+> Snimanje dijela ekrana na Windowsu: **Win + Shift + S**.
 
-| Slika | Što snimiti | Naredba / izvor |
-|------:|-------------|-----------------|
-| 1 | Pokrenuti Compose stack (5 servisa, healthy) | `cd /mnt/c/Users/Alen/Desktop/DevOPS/secure-event-ticketing && podman ps` |
-| 2 | Web UI — kupnja ulaznice i JSON odgovor | preglednik: `http://localhost:3000` (odaberi event, klikni Purchase) |
-| 3 | API u pregledniku: zdravlje i narudžbe | `http://localhost:8080/healthz` i `http://localhost:8080/tickets/orders` |
-| 4 | K8s podovi Running/Ready | `kubectl -n ticketing get pods` |
-| 5 | Rolling update + rollback | `kubectl -n ticketing rollout status deploy/api` i `kubectl -n ticketing rollout history deploy/api` |
-| 6 | Ingress / pristup aplikaciji | `kubectl -n ticketing get ingress` (+ `curl -H "Host: ticketing.local" http://$(minikube ip)/api/healthz`) |
-| 7 | GitHub Actions pipeline (zeleno) | GitHub → kartica **Actions** → zadnje izvođenje |
-| 8 | Trivy skeniranje (0 HIGH/CRITICAL) | `trivy image --severity HIGH,CRITICAL ticketing-api:local` (ili sadržaj `docs/security/trivy-*.txt`) |
+| Slika | Što prikazuje | Kako doći do nje |
+|------:|---------------|------------------|
+| 1 | Aplikacija u radu (kupnja karte) | Preglednik: `http://localhost:3000` → odaberi event → **Purchase**; snimi karticu s JSON odgovorom |
+| 2 | Containerfile API-ja (multi-stage, non-root) | Otvori `api/Containerfile` u editoru (ili `cat api/Containerfile`) i snimi |
+| 3 | Minimalna slika + non-root korisnik | `podman images \| grep ticketing` i `podman run --rm ticketing-api:local id` (uid=1000 node) |
+| 4 | Trivy: 0 HIGH/CRITICAL na slici | `trivy image --severity HIGH,CRITICAL ticketing-api:local` (ili otvori `docs/security/trivy-api.txt`) |
+| 5 | Compose stack radi (5 servisa) | `cd .../secure-event-ticketing && podman ps` |
+| 6 | Uspješan CI/CD pipeline | GitHub → **Actions** → zadnje (zeleno) izvođenje |
+| 7 | Objavljene slike u GHCR | GitHub → profil → **Packages** → `ticketing-api/worker/frontend` |
+| 8 | Tajne nisu u repou | GitHub: prikaži da postoji `.env.example` ali ne `.env`, te `.gitignore` koji sadrži `.env` |
+| 9 | Runbook na GitHubu | GitHub: otvori `docs/runbook.md` |
+| 10 | K8s podovi Running/Ready | `kubectl -n ticketing get pods` |
+| 11 | Probe + resource limiti | `kubectl -n ticketing describe deploy api \| grep -A3 -E "Liveness\|Readiness\|Limits\|Requests"` |
+| 12 | Vanjski pristup kroz Ingress | `kubectl -n ticketing get ingress` + `curl -H "Host: ticketing.local" http://$(minikube ip):<nodeport>/api/healthz` |
+| 13 | Secret + ServiceAccount + NetworkPolicy | `kubectl -n ticketing get secret,serviceaccount,networkpolicy` |
+| 14 | Rolling update + rollback | `kubectl -n ticketing set image deploy/api api=ticketing-api:v2` → `... rollout status deploy/api` → `... rollout history deploy/api` → `... rollout undo deploy/api` |
 
-## Savjet za snimanje
-
-- Windows: `Win + Shift + S` (Snip & Sketch) za izrezivanje dijela ekrana.
-- Terminal: snimi cijeli prozor da se vidi naredba i izlaz.
-- U Wordu: klikni na crveni placeholder, obriši ga i `Insert → Pictures`.
+## Napomena
+- Slike 1, 5, 10–14 mogu se snimiti dok stack i minikube rade (trenutno su pokrenuti).
+- Slike 6, 7, 8, 9 snimaju se na GitHub stranici repozitorija.
+- Za nodeport u Slici 12: `kubectl -n ingress-nginx get svc ingress-nginx-controller -o jsonpath='{.spec.ports[?(@.port==80)].nodePort}'`.
