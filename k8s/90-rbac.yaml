@@ -1,0 +1,54 @@
+# Least-privilege identities.
+#
+# 1) ticketing-app: identity the workloads run as. They need NO Kubernetes API
+#    access, so token automounting is disabled on every pod and no Role is bound.
+# 2) ticketing-operator: a read-only identity for troubleshooting (used by
+#    on-call / CI diagnostics). It can inspect workloads and read logs, nothing more.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ticketing-app
+  namespace: ticketing
+  labels:
+    app.kubernetes.io/part-of: secure-event-ticketing
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ticketing-operator
+  namespace: ticketing
+  labels:
+    app.kubernetes.io/part-of: secure-event-ticketing
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ticketing-troubleshooter
+  namespace: ticketing
+  labels:
+    app.kubernetes.io/part-of: secure-event-ticketing
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "events", "configmaps", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ticketing-operator-troubleshooter
+  namespace: ticketing
+  labels:
+    app.kubernetes.io/part-of: secure-event-ticketing
+subjects:
+  - kind: ServiceAccount
+    name: ticketing-operator
+    namespace: ticketing
+roleRef:
+  kind: Role
+  name: ticketing-troubleshooter
+  apiGroup: rbac.authorization.k8s.io

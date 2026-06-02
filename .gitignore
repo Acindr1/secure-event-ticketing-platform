@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Local secrets / environment (never commit real secrets)
+.env
+.env.local
+*.local
+
+# Build / scan artifacts
+trivy-*.json
+trivy-*.sarif
+*.tmp
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

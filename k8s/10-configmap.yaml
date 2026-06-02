@@ -1,0 +1,23 @@
+# Non-sensitive configuration shared by the services.
+# Sensitive values (passwords) live in the Secret, NOT here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ticketing-config
+  namespace: ticketing
+  labels:
+    app.kubernetes.io/part-of: secure-event-ticketing
+data:
+  POSTGRES_DB: "ticketing"
+  POSTGRES_USER: "ticketing_user"
+  POSTGRES_HOST: "postgres"
+  POSTGRES_PORT: "5432"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  API_PORT: "8080"
+  FRONTEND_PORT: "3000"
+  QUEUE_NAME: "ticket_orders"
+  NODE_ENV: "production"
+  # Browser reaches the API through the Ingress under the /api prefix
+  # (the API strips the prefix). Update the host to match your Ingress.
+  API_BASE_URL: "http://ticketing.local/api"

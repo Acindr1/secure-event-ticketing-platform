@@ -1,0 +1,99 @@
+# Local developer environment for the Secure Event Ticketing Platform.
+# Works with both `podman compose` / `podman-compose` and `docker compose`.
+#
+#   Start:     podman compose up --build -d
+#   Logs:      podman compose logs -f
+#   Stop:      podman compose down
+#   Wipe data: podman compose down -v
+#
+# All configuration and local secrets come from the .env file (see .env.example).
+
+name: secure-event-ticketing
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      # Named volume keeps order data across `down`/`up` cycles.
+      - postgres-data:/var/lib/postgresql/data
+      # Schema is created on first start (runs only when the data dir is empty).
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Containerfile
+      target: dev          # dev stage = nodemon hot-reload
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+    ports:
+      - "8080:8080"
+    volumes:
+      # Bind-mount source for hot-reload; node_modules stays inside the image.
+      - ./api/src:/app/src:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Containerfile
+      target: dev
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+    volumes:
+      - ./worker/src:/app/src:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Containerfile
+      target: dev
+    env_file: .env
+    environment:
+      # The browser (on the host) talks to the API via the published port.
+      API_BASE_URL: http://localhost:8080
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend/src:/app/src:ro
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
