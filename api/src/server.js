@@ -78,7 +78,7 @@ app.get("/readyz", async (_req, res) => {
 app.get("/events", (_req, res) => {
     res.status(200).json(events);
 });
-
+// health/readiness endpoints for k8s probes)
 app.post("/tickets/purchase", async (req, res) => {
     const { eventId, customerEmail, quantity } = req.body;
 
